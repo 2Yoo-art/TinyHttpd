@@ -1,6 +1,6 @@
-# Tcp_echo_server → TinyHttpd
+# TinyHttpd
 
-用 C++17 从零手写的 TCP / HTTP 服务器学习项目：从一个最基础的 TCP echo server，逐步迭代到
+用 C++17 从零手写的 TCP / HTTP 服务器学习项目：从最基础的 TCP echo server 出发，逐步迭代到静态文件服务器、`fork` 多进程并发和 `epoll` 单线程 Reactor 并发。
 
 **TCP echo → 固定 HTTP 响应 → 静态文件服务器 → fork 多进程并发 → epoll 单线程 Reactor 并发**
 
@@ -13,22 +13,22 @@
 | `echo_srv.cpp` | v1 · TCP echo | `socket / bind / listen / accept / recv / send`，单线程阻塞，收到什么回什么 |
 | `http_srv.cpp` | v2 · 固定 HTTP 响应 | 读完整请求头（到 `\r\n\r\n`），解析请求行和 headers，返回固定的 HTML 页面 |
 | `static_http_srv.cpp` | v3 · 静态文件服务器 | 从 `www/` 读文件返回；`/` → `/index.html`；按扩展名设置 `Content-Type`；404；拒绝含 `..` 的路径 |
-| `fork_static_http_srv.cpp` | v4 · 多进程并发 | v3 的基础上，父进程 `accept`，每个连接 `fork` 一个子进程处理，可以同时服务多个客户端 |
+| `fork_static_http_srv.cpp` | v4 · 多进程并发 | 在 v3 的基础上，父进程 `accept`，每个连接 `fork` 一个子进程处理，可同时服务多个客户端 |
 | `static_epoll_srv.cpp` | v5 · epoll Reactor（最终版） | 单线程事件循环：非阻塞 socket + `epoll` + 每连接 `inbuf / outbuf / sent` 状态，处理部分读、部分写；不再需要 `fork` |
-| `epoll_static_http_srv.cpp` | v5 · epoll 参考实现 | 与 v5 同思路的精简参考版，功能等价，可以对照阅读 |
 
-**最终版是 `static_epoll_srv.cpp`。** 前几个版本保留下来，展示并发模型的迭代过程。
+**最终版是 `static_epoll_srv.cpp`。** 前几个版本保留下来，用来展示并发模型的迭代过程。
 
 ## 项目结构
 
 ```
-Tcp_echo_server/
+TinyHttpd/
 ├── echo_srv.cpp
 ├── http_srv.cpp
 ├── static_http_srv.cpp
 ├── fork_static_http_srv.cpp
 ├── static_epoll_srv.cpp           # v5 最终版：epoll 单线程 Reactor
-├── epoll_static_http_srv.cpp      # v5 参考实现
+├── CMakeLists.txt                 # CMake 构建配置，一次生成全部可执行文件
+├── .gitignore
 ├── www/
 │   ├── index.html
 │   ├── style.css
@@ -36,27 +36,45 @@ Tcp_echo_server/
 └── README.md
 ```
 
-## 编译
+## 编译（CMake）
 
-每个 `.cpp` 都有独立的 `main()`，需要分别编译：
+项目根目录的 `CMakeLists.txt` 会一次生成 5 个可执行文件（`build/` 目录不提交 Git）。需要 CMake 3.16+ 和 C++17 编译器：
 
 ```bash
-g++ -std=c++17 -Wall -Wextra -g echo_srv.cpp -o echo_srv
-g++ -std=c++17 -Wall -Wextra -g http_srv.cpp -o http_srv
-g++ -std=c++17 -Wall -Wextra -g static_http_srv.cpp -o static_http_srv
-g++ -std=c++17 -Wall -Wextra -g fork_static_http_srv.cpp -o fork_static_http_srv
-g++ -std=c++17 -Wall -Wextra -g static_epoll_srv.cpp -o static_epoll_srv
-g++ -std=c++17 -Wall -Wextra -g epoll_static_http_srv.cpp -o epoll_static_http_srv
+sudo apt install -y cmake build-essential
 ```
 
-> 仅支持 Linux / POSIX 环境。所有版本都监听 `0.0.0.0:8080`，同一时间只能运行其中一个，换版本前先 `Ctrl+C` 停掉旧的。
+首次配置并编译：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j
+```
+
+只编译其中一个目标（例如最终版）：
+
+```bash
+cmake --build build --target static_epoll_srv -j
+```
+
+> CMake 在配置时会把 `www/` 复制到 `build/`，所以在项目根目录或 `build/` 里运行都能找到静态文件。
+> 修改 `www/` 里的文件后如果想让 `build/www` 也同步，重新执行一次 `cmake -S . -B build` 即可。
+> 仅支持 Linux / POSIX 环境（Windows 的 MinGW 没有 `sys/socket.h`、`sys/epoll.h`）。
+> 所有版本都监听 `0.0.0.0:8080`，同一时间只能运行其中一个，换版本前先 `Ctrl+C` 停掉旧的。
+
+如果不用 CMake，也可以继续单文件编译：
+
+```bash
+g++ -std=c++17 -Wall -Wextra -g static_epoll_srv.cpp -o static_epoll_srv
+```
 
 ## 运行
 
-在项目根目录运行（静态文件版本需要读取当前目录下的 `www/`）：
+在项目根目录运行：
 
 ```bash
-./static_epoll_srv
+./build/static_epoll_srv
+# 或 cd build && ./static_epoll_srv
 # 应输出：epoll http server listening on port 8080
 ```
 
@@ -114,10 +132,10 @@ done
 wait
 ```
 
-- `fork_static_http_srv`：可以用 `ps -ef | grep fork_static_http_srv` 看到子进程，且不应该出现 `<defunct>`（僵尸进程）
-- `static_epoll_srv`：始终只有一个进程，所有连接都在同一线程的事件循环里处理
+- `fork_static_http_srv`：可以用 `ps -ef | grep fork_static_http_srv` 看到子进程，并且不应该出现 `<defunct>`（僵尸进程）
+- `static_epoll_srv`：始终只有一个进程，所有连接都在同一个线程的事件循环里处理
 
-浏览器按 F12 → Network 可以看到：请求 `/` 后，浏览器还会自己请求 `/style.css`，还可能请求 `/favicon.ico`。
+浏览器按 F12 → Network 可以看到：请求 `/` 后，浏览器还会请求 `/style.css`，还可能请求 `/favicon.ico`。
 
 ## 实现要点
 
@@ -126,7 +144,7 @@ wait
 - **socket 流程**：`socket → setsockopt(SO_REUSEADDR) → bind → listen → accept → recv/send → close`
 - **HTTP 读取**：请求可能分多次到达，循环 `recv` 直到 `\r\n\r\n` 出现；限制请求头大小（1MB）防滥用
 - **HTTP 解析**：`std::istringstream` 拆请求行（method / target / version），逐行解析 header 放进 `std::unordered_map<std::string, std::string>`
-- **响应格式**：状态行、header 都用 `\r\n` 结尾，header 与 body 之间要有一个空行；`Content-Length` 用 `body.size()` 动态计算
+- **响应格式**：状态行和每个 header 都以 `\r\n` 结尾，header 与 body 之间要有一个空行；`Content-Length` 用 `body.size()` 动态计算
 - **发送**：使用 `MSG_NOSIGNAL`，客户端提前断开时不会触发 `SIGPIPE` 杀死进程
 - **静态文件**：`std::ifstream` 以二进制读取；按扩展名返回 MIME（html/css/js/png/jpg/gif/svg/ico/txt）
 - **路径防护**：`target` 里出现 `..` 直接返回 `400 Bad Request`
@@ -145,7 +163,7 @@ wait
 - `accept` 要循环到 `EAGAIN`，把连接队列里的新连接全部取出来
 - 每个连接用 `Connection { inbuf, outbuf, sent, responded }` 保存状态，`std::unordered_map<int, Connection>` 以 fd 为 key
 - `EPOLLIN`：`recv` 循环到 `EAGAIN`；攒到 `\r\n\r\n` 后用 `build_response()` 生成响应，再把该 fd 改成关心 `EPOLLOUT`
-- `EPOLLOUT`：`send` 循环到发完或 `EAGAIN`；没发完就留 `sent` 偏移，下次 `EPOLLOUT` 继续，发完关闭连接
+- `EPOLLOUT`：`send` 循环到发完或 `EAGAIN`；没发完就保留 `sent` 偏移，下次 `EPOLLOUT` 继续，发完关闭连接
 - `EINTR` 要重试，`EAGAIN / EWOULDBLOCK` 不是错误，`EPOLLERR / EPOLLHUP` 和 `recv == 0` 时清理连接
 - 清理统一走 `epoll_ctl(EPOLL_CTL_DEL)` → `conns.erase(it)` → `close(fd)`
 - 使用默认的**水平触发（LT）**，没有用 `EPOLLET`
@@ -158,6 +176,14 @@ wait
 - `std::signal(SIGCHLD, SIG_IGN)`：fork 版自动回收子进程
 - 编译标准：C++17
 
+## CMake 配置说明
+
+- `SERVER_TARGETS` 列表包含 5 个目标，每个目标由同名 `.cpp` 直接生成可执行文件
+- 使用 `-Wall -Wextra -Wpedantic` 打开编译警告（GCC / Clang）
+- 未指定 `CMAKE_BUILD_TYPE` 时默认使用 `Debug`（带 `-g` 调试信息）
+- 通过 `file(COPY ...)` 把 `www/` 复制到构建目录
+- `build/` 已加入 `.gitignore`，不需要提交
+
 ## 已知限制 / 可以继续做的
 
 - 只处理简单的 `GET`：不支持 POST、请求体、chunked、Keep-Alive、URL 解码、HTTP/2
@@ -165,4 +191,4 @@ wait
 - 没有空闲连接超时、没有 `EPOLLET` 边缘触发优化
 - 路径防护只是简单拒绝 `..`，没有用 `realpath` 做完整的目录规范校验，也没有处理符号链接
 - 没有 TLS/HTTPS、没有文件日志、没有单元测试
-- `fork` 版每个连接一个进程，进程开销大；epoll 版已经替换了这种模型，但 fork 版作为学习过程保留
+- `fork` 版每个连接一个进程，进程开销大；epoll 版已经替换了这种模型，fork 版作为学习过程保留
