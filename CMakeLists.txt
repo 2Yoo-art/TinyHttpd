@@ -23,6 +23,7 @@ set(SERVER_TARGETS
 	fork_static_http_srv
 	static_epoll_srv
 	threadpool_http
+	epoll_threadpool_http
 )
 
 #foreach遍历循环上面列表里每一个目标名
@@ -39,6 +40,7 @@ endforeach()
 
 #连接线程库
 target_link_libraries(threadpool_http PRIVATE Threads::Threads)
+target_link_libraries(epoll_threadpool_http PRIVATE Threads::Threads)
 
 	#copy复制CMAKE_CURRENT_SOURCE_DIR:CMakeLists.txt文件夹下/www文件夹
 file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/www"
